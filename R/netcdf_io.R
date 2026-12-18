@@ -553,6 +553,8 @@ zc_write_nc_output <- function(sim, file, format = "netcdf4", spinup_drop_yr = 3
   RNetCDF::att.put.nc(nc, "NC_GLOBAL", "title",       "NC_CHAR",
                       "Zebiak & Cane (1987) Coupled Model Simulation Output")
   RNetCDF::att.put.nc(nc, "NC_GLOBAL", "source",      "NC_CHAR", "zc-agy (R)")
+  RNetCDF::att.put.nc(nc, "NC_GLOBAL", "backend",     "NC_CHAR",
+                      if (!is.null(sim$backend)) as.character(sim$backend) else "r")
   RNetCDF::att.put.nc(nc, "NC_GLOBAL", "clim_source", "NC_CHAR",
                       as.character(params$clim_source))
   RNetCDF::att.put.nc(nc, "NC_GLOBAL", "run_mode",    "NC_CHAR",

@@ -258,4 +258,67 @@ if (requireNamespace("RNetCDF", quietly = TRUE)) {
   }
 }
 
+# ------------------------------------------------------------------------------
+# 10. Driver CLI Parser & torch Backend Syntax / Numerical Parity / Autograd
+# ------------------------------------------------------------------------------
+cat("\n10. Testing run_zc.R CLI option parser and torch/ backend files...\n")
+source("run_zc.R")
+cli_opts <- zc_parse_cli(c(
+  "--backend=torch", "--device=cpu", "--dtype=float64",
+  "--mode=forced_atm", "--years=6", "--start-date=2010-01-01",
+  "--sst-clim=ZC_model/Forcing/SST/ERSST_v5_atm_256_clm.nc",
+  "--sst-obs=ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc",
+  "--restart-in=output/rst_in.nc", "--restart-out=output/rst_out.nc",
+  "--land-mask", "--no-plots"
+))
+assert_true(cli_opts$backend == "torch" && cli_opts$device == "cpu" &&
+              cli_opts$dtype == "float64" && cli_opts$mode == "forced_atm" &&
+              cli_opts$years == 6 && cli_opts$land_mask && cli_opts$no_plots &&
+              cli_opts$restart_in == "output/rst_in.nc" &&
+              cli_opts$sst_obs == "ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc",
+            "CLI parser handles backend, device, forcing, restart, and flag options")
+
+torch_files <- c("torch/utils.R", "torch/atmosphere.R", "torch/ocean.R",
+                 "torch/sst.R", "torch/model.R")
+for (tf in torch_files) {
+  parse(file = tf)
+  source(tf)
+}
+assert_true(all(file.exists(torch_files)),
+            "All five torch/ backend modules parse and source cleanly")
+
+if (requireNamespace("torch", quietly = TRUE) && isTRUE(torch::torch_is_installed())) {
+  cat("    torch is installed: running float64 numerical parity & autograd checks...\n")
+  p_t  <- zc_parameters()
+  m_r  <- zc_init(p_t, spinup_years = 2L, verbose = FALSE)
+  m_t  <- zc_torch_init(p_t, spinup_years = 2L, device = "cpu", dtype = "float64", verbose = FALSE)
+
+  sim_r <- zc_run(m_r, n_years = 2, init_pert = "wwb", pert_amp = 0.03,
+                  save_2d = TRUE, verbose = FALSE)
+  sim_t <- zc_torch_run(m_t, n_years = 2, init_pert = "wwb", pert_amp = 0.03,
+                        save_2d = TRUE, verbose = FALSE)
+
+  diff_T <- max(abs(sim_r$T_hist - sim_t$T_hist))
+  diff_h <- max(abs(sim_r$h_hist - sim_t$h_hist))
+  assert_true(diff_T < 1e-10 && diff_h < 1e-9,
+              sprintf("torch vs R 2-year coupled parity (max dT=%.1e, dh=%.1e)", diff_T, diff_h))
+
+  # Verify end-to-end autograd differentiability through atmosphere -> ocean -> SST
+  T0 <- torch::torch_zeros(c(m_t$grid$ny_s, m_t$grid$nx_s),
+                           dtype = m_t$dtype, device = m_t$device, requires_grad = TRUE)
+  clim0 <- zc_torch_interp_clim(m_t$tclim, 15.0, p_t)
+  atm0  <- zc_torch_step_atmosphere(T0, clim0$T_bar_s, clim0$u_a_bar, clim0$v_a_bar,
+                                    clim0$c_bar_a, m_t$atm_solver, m_t$tgrid, p_t)
+  oc0   <- zc_torch_init_ocean(p_t, m_t$grid, m_t$device, m_t$dtype)$state
+  oc1   <- zc_torch_step_ocean(oc0, atm0$tau_x_o, atm0$tau_y_o, m_t$ocean_solver, m_t$tgrid, p_t)
+  T1    <- zc_torch_step_sst(T0, oc1$h_s, oc1$u1_s, oc1$v1_s, oc1$w1_s, clim0, m_t$tgrid, p_t)
+  loss  <- T1$sum()
+  loss$backward()
+  grad_norm <- as.numeric(T0$grad$abs()$sum()$to(device = "cpu"))
+  assert_true(is.finite(grad_norm) && grad_norm > 0.0,
+              sprintf("torch autograd d(SST_1)/d(SST_0) finite & non-zero (L1 norm = %.2e)", grad_norm))
+} else {
+  cat("  [SKIP] torch package not installed in this R environment (parity & autograd skipped)\n")
+}
+
 cat("\nALL VERIFICATION TESTS PASSED!\n")
