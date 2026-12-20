@@ -87,7 +87,7 @@ Self-contained programmatic, differentiable-modeling, and forecast-verification 
 | `examples/torch_autograd_sensitivity.R` | Differentiable 30-day coupled rollout in `torch` for R computing spatial adjoint sensitivities $\partial(\text{Niño 3})/\partial T_0$ and $\partial(\text{Niño 3})/\partial h_0$ via `backward()`, verified against finite differences |
 | `examples/enso_forecast_verification.R` | 2011–2015 retrospective 12-month coupled ENSO forecasts initialized from `ERSST_v5_atm_256_anm_2010_2015.nc` and verified against ERSST v5 observations (ACC, RMSE vs persistence, and Nov 2015 El Niño spatial map) |
 
-See [doc/zc_model.qmd](doc/zc_model.qmd) (rendered to `doc/zc_model.html`) for full model documentation, CLI reference, and sample figures.
+See [docs/index.qmd](docs/index.qmd) (rendered to `docs/index.html`) for full model documentation, CLI reference, and sample figures.
 
 ### Custom Experiments in R
 
