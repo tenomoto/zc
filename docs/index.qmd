@@ -17,7 +17,7 @@ engine: markdown
 
 ## Overview
 
-`zc-agy` implements the **Zebiak and Cane (1987)** intermediate-complexity coupled ocean–atmosphere model of the El Niño–Southern Oscillation (ENSO) on an equatorial $\beta$-plane, with two interchangeable numerical backends:
+`zc` implements the **Zebiak and Cane (1987)** intermediate-complexity coupled ocean–atmosphere model of the El Niño–Southern Oscillation (ENSO) on an equatorial $\beta$-plane, with two interchangeable numerical backends:
 
 1. **Base R backend (`R/`)**: Vectorized pure-R solvers for rapid prototyping, teaching, and zero-dependency analytic runs.
 2. **`torch` for R backend (`torch/`)**: Full tensor implementation built on `libtorch` supporting CPU, CUDA, and Apple Silicon MPS acceleration, exact double-precision parity with the R backend on CPU/CUDA, and end-to-end reverse-mode automatic differentiation (autograd) through atmosphere $\to$ ocean $\to$ SST.
