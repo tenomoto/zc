@@ -72,7 +72,12 @@ zc_print_usage <- function() {
     "  Rscript run_zc.R --backend=torch --device=cpu --dtype=float64 --years=20",
     "  Rscript run_zc.R --backend=torch --device=mps --mode=netcdf --land-mask",
     "  Rscript run_zc.R --mode=forced_atm --start-date=2010-01-01 --years=6 \\",
-    "    --sst-obs=ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc",
+    "    --sst-obs=ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc \\",
+    "    --out-dir=output/hindcast_2010_2015",
+    "  Rscript run_zc.R --mode=forced_ocn --start-date=2010-01-01 --years=6 \\",
+    "    --u-obs=output/hindcast_2010_2015/zc_forced_atm.nc --u-obs-var=ua \\",
+    "    --v-obs=output/hindcast_2010_2015/zc_forced_atm.nc --v-obs-var=va \\",
+    "    --out-dir=output/forced_ocn_2010_2015",
     "  Rscript run_zc.R --restart-in=output/rst.nc --init-pert=none --years=10",
     sep = "\n"
   ), "\n")
@@ -385,6 +390,7 @@ if (sys.nframe() == 0L) {
     f_ts   <- file.path(opts$out_dir, "enso_timeseries.png")
     f_hov  <- file.path(opts$out_dir, "enso_hovmoller.png")
     f_comp <- file.path(opts$out_dir, "enso_composites.png")
+    f_gatm <- file.path(opts$out_dir, "enso_atm_global_composites.png")
     hov_yr <- if (n_years >= 20) c(n_years - 20, n_years) else c(0, n_years)
 
     if (run_mode != "forced_atm") {
@@ -394,6 +400,10 @@ if (sys.nframe() == 0L) {
     zc_plot_hovmoller(plot_src, year_range = hov_yr, file = f_hov)
     zc_plot_composites(plot_src, spinup_drop_yr = drop_yr, file = f_comp)
     saved_files <- c(saved_files, f_hov, f_comp)
+    if (run_mode != "forced_ocn") {
+      zc_plot_global_atm_composites(plot_src, spinup_drop_yr = drop_yr, file = f_gatm)
+      saved_files <- c(saved_files, f_gatm)
+    }
   }
 
   cat("\nOutputs saved:\n")

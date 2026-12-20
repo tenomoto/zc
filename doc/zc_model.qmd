@@ -36,14 +36,42 @@ Both backends share the same **NetCDF I/O layer (`RNetCDF`)**, **observed/analys
 | `R/sst.R` | Nonlinear ZC87 SST anomaly budget, $T_{\text{sub}}(h, \bar{h})$ parameterization, and adaptive CFL-safe RK2 substepping |
 | `R/climatology.R` | Analytic 12-month climatology, NetCDF observed climatology loader (`zc_climatology_from_nc()`), cyclic & interannual interpolation |
 | `R/model.R` | High-level `zc_init()`, `zc_run()` (`coupled`, `forced_atm`, `forced_ocn`), ENSO indices, and NetCDF/restart integration |
-| `R/plots.R` | `ncr`-based visualization (`zc_plot_hovmoller()`, `zc_plot_composites()`, `zc_plot_snapshot()`) and ENSO time-series/spectral diagnostics |
+| `R/plots.R` | `ncr`-based visualization (`zc_plot_hovmoller()`, `zc_plot_composites()`, `zc_plot_global_atm_composites()`, `zc_plot_snapshot()`) and ENSO time-series/spectral diagnostics |
 | `torch/utils.R` | Torch device/dtype resolution (`cpu`, `cuda`, `mps`), R $\leftrightarrow$ tensor conversions, and grid operator lifting |
 | `torch/atmosphere.R` | Batched real-DFT/IDFT Gill solver (`torch_bmm`) and autograd-safe convergence feedback & bulk stress |
 | `torch/ocean.R` | Tensor Arakawa C-grid shallow-water + Ekman layer solver with optional coastal land masks |
 | `torch/sst.R` | Tensor $T_{\text{sub}}(h)$, upwind advection, zero-flux masked Laplacian, and RK2 SST substepping |
 | `torch/model.R` | `zc_torch_init()` and `zc_torch_run()` producing identical output structures and CF-1.8 NetCDF files as `zc_run()` |
 | `run_zc.R` | Unified CLI driver selecting backend (`r` / `torch`), initial/restart conditions, forcing files, and plotting |
+| `examples/` | Runnable programmatic, differentiable (`torch`), and retrospective ENSO forecast & verification scripts |
 | `tests/test_zc.R` | Automated component, coupled, `RNetCDF`, observed-forcing, `ncr`, CLI, and `torch` parity/autograd test suite |
+
+---
+
+## Requirements & Installation
+
+```r
+# Required for NetCDF forcing & CF-1.8 output
+install.packages("RNetCDF")
+
+# Required for NetCDF visualization (maps, vectors, top-to-bottom Hovmöller)
+remotes::install_github("tenomoto/ncr")
+
+# Optional: torch for R backend (CPU, CUDA, or Apple Silicon MPS)
+install.packages("torch")
+torch::install_torch()
+```
+
+### Observed Forcing & Grid Input Dependency (`shokido/ZC_model`)
+
+* **Idealized analytic mode (`--mode=analytic`)** requires **Base R only** with zero external forcing files.
+* **Observed NetCDF mode (`--mode=netcdf`, `forced_atm`, `forced_ocn`, and `examples/`)** depends on the NetCDF climatology, interannual ERSST v5 anomaly, and Pacific grid/mask files located under `ZC_model/Forcing/` and `ZC_model/INPUT/` from the [`shokido/ZC_model`](https://github.com/shokido/ZC_model) repository:
+
+```bash
+git clone https://github.com/shokido/ZC_model
+```
+
+* **Independent implementation**: This R / `torch` codebase depends on `shokido/ZC_model` **solely for its preprocessed forcing and grid input files**. The numerical solvers in `R/` and `torch/` are implemented independently from the Zebiak & Cane (1987) and Gill (1980) governing equations and are **not** a translation of `shokido/ZC_model`'s Fortran source code.
 
 ---
 
@@ -147,24 +175,8 @@ integrated using adaptive CFL-safe RK2 (Heun) substeps (`n_sub >= 4`) with upwin
   * Mean thermocline depth & vertical gradient: `ZC_model/Forcing/Tzm/basic_2D_eqpac_30_ZC87.nc` (`h_ocn`, `t_an`)
   * Companion coastline mask grid: `ZC_model/INPUT/OCN/grid_eqpac_30.nc` (`mask_p`, `mask_sst`)
   * Observed interannual SST anomalies (`forced_atm` mode): `ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc` (`sst`, 2010–2015)
-* **CF-1.8 NetCDF output (`zc_write_nc_output()`)**: Writes `lon`, `lat`, `time`, 3D fields (`ssta`, `h_anom`, `ua`, `va`, `taux`, `tauy`), 2D mean state (`sst_mean`, `h_bar`, optional `mask_sst`), 2D El Niño / La Niña composites (`ssta_en`, `h_en`, `ua_en`, `va_en`, `ssta_ln`, `h_ln`, `ua_ln`, `va_ln`), and 1D ENSO indices (`nino3`, `nino34`, `nino4`, `nino12`, `wwv`, `h_west`, `h_east`, `taux_cp`).
+* **CF-1.8 NetCDF output (`zc_write_nc_output()`)**: Writes `lon`, `lat`, `time`, 3D fields (`ssta`, `h_anom`, `ua`, `va`, `taux`, `tauy`), 2D mean state (`sst_mean`, `h_bar`, optional `mask_sst`), 2D Pacific El Niño / La Niña composites (`ssta_en`, `h_en`, `ua_en`, `va_en`, `ssta_ln`, `h_ln`, `ua_ln`, `va_ln`), **2D global tropical atmosphere composites** on `(lon_a, lat_a)` (`pa_atm_en`, `ua_atm_en`, `va_atm_en`, `conv_atm_en` and `*_ln`), and 1D ENSO indices (`nino3`, `nino34`, `nino4`, `nino12`, `wwv`, `h_west`, `h_east`, `taux_cp`).
 * **Restart files (`zc_write_restart_nc()` / `zc_read_restart_nc()`)**: Save and resume `(h_o, u_c, v_c, T_anom)` seamlessly across both `r` and `torch` backends.
-
----
-
-## Requirements & Installation
-
-```r
-# Required for NetCDF forcing & CF-1.8 output
-install.packages("RNetCDF")
-
-# Optional: torch for R backend (CPU, CUDA, or Apple Silicon MPS)
-install.packages("torch")
-torch::install_torch()
-
-# Required for NetCDF visualization (installed locally)
-# library(ncr)
-```
 
 ---
 
@@ -200,45 +212,105 @@ Run `Rscript run_zc.R --help` to display all supported options.
 | **Physics & Output** | `--c-drag=VAL`, `--coupling-mu=VAL`, `--noise-amp=VAL` | auto, `1.0`, `0` | Drag coefficient, coupling multiplier, and AR(1) wind-stress noise |
 | | `--out-dir=DIR`, `--out-nc=PATH`, `--no-plots` | `output`, `<dir>/zc_sim.nc` | Output directory, NetCDF path, and plotting toggle |
 
-### CLI Examples
+### 40-Year Observed-Climatology Coupled Simulation
 
 ```bash
-# 1. Default 40-year coupled run with observed ERSST v5 + JRA55-do climatology (R backend)
+# Default 40-year coupled run with observed ERSST v5 + JRA55-do climatology (R backend)
 Rscript run_zc.R --backend=r --mode=netcdf --years=40
 
-# 2. Run the exact same experiment on the torch for R backend (CPU float64)
+# Exact same experiment on the torch for R backend (CPU float64)
 Rscript run_zc.R --backend=torch --device=cpu --dtype=float64 --mode=netcdf --years=40
 
-# 3. Apple Silicon GPU (MPS float32) with realistic Pacific land-sea masks
+# Apple Silicon GPU (MPS float32) with realistic Pacific land-sea masks
 Rscript run_zc.R --backend=torch --device=mps --mode=netcdf --land-mask --years=40
 
-# 4. Idealized analytic ZC87 baseline (no external forcing files required)
+# Idealized analytic ZC87 baseline (no external forcing files required)
 Rscript run_zc.R --backend=r --mode=analytic --years=40
+```
 
-# 5. Observed 2010-2015 ERSST v5 forced-atmosphere hindcast
+Running `Rscript run_zc.R --backend=r --mode=netcdf --years=40` (ERSST v5 climatology + JRA55-do 10 m winds + ZC87 $\bar{h}$/$\partial\bar{T}/\partial z$, $C_D = 1.4 \times 10^{-3}$) writes `output/zc_sim.nc` and renders the following `ncr` diagnostics:
+
+* **Niño 3 range (Years 5–40)**: `[-3.76, +3.02] °C` ($\sigma = 2.06\,^\circ\text{C}$)
+* **Niño 3.4 range (Years 5–40)**: `[-3.98, +2.26] °C` ($\sigma = 1.71\,^\circ\text{C}$)
+* **Dominant ENSO period**: `5.21 years`
+* **Recharge oscillator lag (WWV $\to$ Niño 3)**: $r = 0.45$ at `-11 months` (WWV leads)
+
+![ENSO indices, Warm Water Volume, Niño 3 spectrum, and WWV lag correlation](../output/enso_timeseries.png)
+
+Equatorial Hovmöller diagrams rendered with `ncr::nc_hovmoeller()` (time running top-to-bottom by default in `ncr >= 0.6.2`):
+
+![Equatorial Hovmöller diagrams of SST', thermocline depth h', and zonal wind stress tau_x'](../output/enso_hovmoller.png)
+
+Pacific El Niño / La Niña spatial composites and prescribed ERSST v5 / $\bar{h}$ mean state (`zc_plot_composites()`):
+
+![El Niño and La Niña spatial composites with wind vectors and prescribed ERSST v5 / h_bar mean state](../output/enso_composites.png)
+
+Global tropical atmospheric responses for the El Niño and La Niña composites (`zc_plot_global_atm_composites()`), showing the first-baroclinic-mode surface geopotential anomaly $p_a'$ ($\text{m}^2\,\text{s}^{-2}$) and global surface winds $(u_a', v_a')$ across $0^\circ$–$360^\circ$—highlighting the off-equatorial Rossby wave gyres flanking the Pacific heating and the equatorial Kelvin wave tongue extending across South America, the Atlantic, and the Indian Ocean:
+
+![Global El Niño and La Niña atmospheric geopotential and surface wind composites](../output/enso_atm_global_composites.png)
+
+### 2010–2015 Forced-Atmosphere Hindcast (`--mode=forced_atm`)
+
+```bash
 Rscript run_zc.R --backend=r --mode=forced_atm --start-date=2010-01-01 --years=6 \
   --sst-obs=ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc \
   --out-dir=output/hindcast_2010_2015
+```
 
-# 6. Custom forcing files and restart checkpointing
+In standalone atmosphere mode, observed ERSST v5 SST anomalies force only the steady Gill (1980) + Zebiak (1986) atmosphere (`zc_step_atmosphere()`), so unstepped thermocline depth anomalies $h'$ are omitted from both the NetCDF file and figures:
+
+![2010-2015 forced-atmosphere Hovmöller diagrams (prescribed ERSST v5 SST' and Gill tau_x')](../output/hindcast_2010_2015/enso_hovmoller.png)
+
+![2010-2015 forced-atmosphere global atmospheric composites for El Niño and La Niña](../output/hindcast_2010_2015/enso_atm_global_composites.png)
+
+### 2010–2015 Forced-Ocean Hindcast (`--mode=forced_ocn`)
+
+```bash
+# Uses ua/va generated by forced_atm above, or substitute external reanalysis wind anomalies
+Rscript run_zc.R --backend=r --mode=forced_ocn --start-date=2010-01-01 --years=6 \
+  --u-obs=output/hindcast_2010_2015/zc_forced_atm.nc --u-obs-var=ua \
+  --v-obs=output/hindcast_2010_2015/zc_forced_atm.nc --v-obs-var=va \
+  --out-dir=output/forced_ocn_2010_2015
+```
+
+Forcing the 1.5-layer ocean dynamics and nonlinear SST equation with the 2010–2015 Gill wind anomalies recovers the dynamical thermocline response $h'$ and reproduces the observed ERSST v5 Niño 3.4 index with **$r = 0.85$** ($\text{RMSE} = 1.00\,^\circ\text{C}$), capturing the 2010–2011 La Niña, 2011–2012 double-dip La Niña, and 2015 El Niño warming:
+
+![2010-2015 forced-ocean equatorial Hovmöller diagrams showing SST', thermocline depth h', and wind stress tau_x'](../output/forced_ocn_2010_2015/enso_hovmoller.png)
+
+![2010-2015 forced-ocean ENSO indices and Warm Water Volume](../output/forced_ocn_2010_2015/enso_timeseries.png)
+
+### Custom Forcing Files & Restart Checkpointing
+
+```bash
+# Custom forcing files and restart checkpointing
 Rscript run_zc.R --backend=r --mode=netcdf --years=10 \
   --sst-clim=ZC_model/Forcing/SST/ERSST_v5_eqpac_30_clm.nc \
   --u-clim=ZC_model/Forcing/WIND/jra55do_v1.3_u10_clm_ocn_eqpac_30.nc \
   --v-clim=ZC_model/Forcing/WIND/jra55do_v1.3_v10_clm_ocn_eqpac_30.nc \
   --restart-out=output/zc_rst_yr10.nc
 
-# 7. Resume from restart file without additional initial perturbation
+# Resume from restart file without additional initial perturbation (cross-backend)
 Rscript run_zc.R --backend=torch --restart-in=output/zc_rst_yr10.nc \
   --init-pert=none --years=10 --out-nc=output/zc_cont.nc
 ```
 
 ---
 
-## Programmatic Usage & Differentiable Modeling (`torch`)
+## Programmatic Usage, Forecasting & Differentiable Modeling (`examples/`)
 
-### Coupled Run & `ncr` Visualization in R
+Ready-to-run programmatic scripts are organized under `examples/`:
+
+| Script | Purpose | Key Outputs |
+|---|---|---|
+| `examples/coupled_masked_ncr.R` | 30-year observed-climatology coupled run with Pacific land–sea masks (`use_land_mask = TRUE`) and `ncr` visualization | `output/examples/coupled_masked_composites.png`, `coupled_masked_snapshot.png` |
+| `examples/enso_forecast_verification.R` | 31 retrospective 6-month free coupled ENSO forecasts (2010–2015) initialized from `ERSST_v5_atm_256_anm_2010_2015.nc` via NetCDF restarts and verified against ERSST v5 | `output/examples/enso_forecast_verification.png`, `enso_forecast_2015_map.png`, `enso_forecast_skill.csv` |
+| `examples/torch_autograd_sensitivity.R` | Differentiable 30-day coupled rollout in `torch` for R computing spatial adjoints $\partial(\text{Niño 3})/\partial T_0$ and $\partial(\text{Niño 3})/\partial h_0$ via `backward()`, verified against finite differences | `output/examples/torch_adjoint_sensitivity.png` |
+
+### Coupled Run & `ncr` Visualization (`examples/coupled_masked_ncr.R`)
 
 ```r
+# Run directly from the repository root:
+#   Rscript examples/coupled_masked_ncr.R
 source("R/parameters.R"); source("R/netcdf_io.R"); source("R/grid.R")
 source("R/atmosphere.R"); source("R/ocean.R");     source("R/climatology.R")
 source("R/sst.R");        source("R/model.R");     source("R/plots.R")
@@ -246,24 +318,47 @@ source("R/sst.R");        source("R/model.R");     source("R/plots.R")
 p <- zc_parameters(
   clim_source   = "netcdf",
   use_land_mask = TRUE,
-  out_nc_file   = "output/zc_obs_masked.nc"
+  out_nc_file   = "output/examples/zc_obs_masked.nc"
 )
 m   <- zc_init(p, spinup_years = 4L)
-sim <- zc_run(m, n_years = 40, init_pert = "wwb")
+sim <- zc_run(m, n_years = 30, init_pert = "wwb", spinup_drop_yr = 4.0)
 
 # Visualize directly from CF-1.8 NetCDF using ncr
-zc_plot_timeseries("output/zc_obs_masked.nc", file = "output/ts.png")
-zc_plot_hovmoller("output/zc_obs_masked.nc", year_range = c(20, 40), file = "output/hov.png")
-zc_plot_composites("output/zc_obs_masked.nc", file = "output/comp.png")
-zc_plot_snapshot("output/zc_obs_masked.nc", var = "ssta", time = I(120L),
-                 uv = c("ua", "va"), file = "output/snap.png")
+zc_plot_composites("output/examples/zc_obs_masked.nc",
+                   file = "output/examples/coupled_masked_composites.png")
+zc_plot_snapshot("output/examples/zc_obs_masked.nc", var = "ssta", time = I(155L),
+                 uv = c("ua", "va"), lat = c(-22, 22),
+                 file = "output/examples/coupled_masked_snapshot.png")
 ```
 
-### Differentiable Sensitivity / Adjoint Gradient with `torch`
+Enabling topography-derived Pacific land–sea masks (`use_land_mask = TRUE`) from `ZC_model/INPUT/OCN/grid_eqpac_30.nc` produces realistic coastal masking across the Maritime Continent, Australia, and the Americas:
 
-Because every solver in `torch/` uses pure out-of-place tensor operations (real-DFT batched Gill solve, C-grid shallow-water substeps, and RK2 SST stepping), sensitivities with respect to initial SST anomalies or coupling parameters can be computed automatically via `backward()`:
+![Coastline-masked El Niño / La Niña composites and mean state](../output/examples/coupled_masked_composites.png)
+
+![Peak El Niño 2D snapshot with surface wind vectors on the masked Pacific basin](../output/examples/coupled_masked_snapshot.png)
+
+### Retrospective ENSO Forecast & Verification (`examples/enso_forecast_verification.R`)
+
+Using `ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc`, `examples/enso_forecast_verification.R` writes observed monthly SST anomalies into NetCDF restart files (`zc_write_restart_nc()`) every 2 months from June 2010 through June 2015 (with neutral ocean dynamics, as no interannual subsurface ocean reanalysis is bundled in `ZC_model/Forcing/`), integrates 31 free 6-month coupled forecasts (`init_pert = "none"`), and verifies predicted Niño 3.4 and Niño 3 indices (ACC and RMSE vs persistence) and the November 2015 Super El Niño spatial pattern against ERSST v5:
+
+```bash
+Rscript examples/enso_forecast_verification.R
+```
+
+* **Short-lead Niño 3.4 skill**: $\text{ACC} = 0.92$ (1 mo), $0.81$ (2 mo), and $0.53$ (3 mo), before skill drops beyond 4 months due to missing subsurface thermocline initialization and the boreal spring predictability barrier.
+* **2015 Super El Niño case study (5-month lead, initialized June 2015)**: The free coupled model amplifies Niño 3.4 from `+1.39 °C` to **`+2.06 °C`** in November 2015 versus observed ERSST v5 **`+2.82 °C`**.
+
+![2010-2015 retrospective coupled ENSO forecast plumes, ACC, and RMSE verified against ERSST v5](../output/examples/enso_forecast_verification.png)
+
+![5-month lead coupled forecast vs observed ERSST v5 spatial SST anomaly for November 2015](../output/examples/enso_forecast_2015_map.png)
+
+### Differentiable Sensitivity / Adjoint Gradient (`examples/torch_autograd_sensitivity.R`)
+
+Because every solver in `torch/` uses pure out-of-place tensor operations (real-DFT batched Gill solve, C-grid shallow-water substeps, and RK2 SST stepping), multi-step sensitivities with respect to initial SST anomalies $T_0$ and thermocline depth $h_0$ can be computed automatically via `backward()`:
 
 ```r
+# Run directly from the repository root:
+#   Rscript examples/torch_autograd_sensitivity.R
 source("torch/utils.R"); source("torch/atmosphere.R"); source("torch/ocean.R")
 source("torch/sst.R");   source("torch/model.R")
 
@@ -272,42 +367,16 @@ m <- zc_torch_init(p, spinup_years = 4L, device = "cpu", dtype = "float64")
 
 T0 <- torch::torch_zeros(c(m$grid$ny_s, m$grid$nx_s),
                          dtype = m$dtype, device = m$device, requires_grad = TRUE)
-clim0 <- zc_torch_interp_clim(m$tclim, day_of_year = 15.0, params = p)
-atm0  <- zc_torch_step_atmosphere(T0, clim0$T_bar_s, clim0$u_a_bar, clim0$v_a_bar,
-                                  clim0$c_bar_a, m$atm_solver, m$tgrid, p)
-oc0   <- zc_torch_init_ocean(p, m$grid, m$device, m$dtype)$state
-oc1   <- zc_torch_step_ocean(oc0, atm0$tau_x_o, atm0$tau_y_o, m$ocean_solver, m$tgrid, p)
-T1    <- zc_torch_step_sst(T0, oc1$h_s, oc1$u1_s, oc1$v1_s, oc1$w1_s, clim0, m$tgrid, p)
-
-# Compute gradient of Niño 3 SST after one coupled step w.r.t. initial SST field T0
-nino3_mask <- zc_to_tensor(m$grid$mask_nino3 * 1.0, m$device, m$dtype)
-nino3_1    <- (T1 * nino3_mask)$sum() / nino3_mask$sum()
-nino3_1$backward()
-dNino3_dT0 <- zc_to_r(T0$grad)
+h0 <- torch::torch_zeros(c(m$grid$ny_o, m$grid$nx_o),
+                         dtype = m$dtype, device = m$device, requires_grad = TRUE)
+# Roll forward 6 coupled steps (30 days) through atmosphere -> ocean -> SST
+# and call J$backward() on Niño 3 SST to obtain d(Niño 3)/dT0 and d(Niño 3)/dh0
 ```
 
----
+* $\partial(\text{Niño 3}_{+30\text{d}})/\partial T_0$: smooth positive local sensitivity inside the Niño 3 box (dashed) and negative sensitivity over the western Pacific warm pool ($130^\circ\text{E}$–$180^\circ$), where warming drives easterly Kelvin winds that cool the eastern Pacific via Bjerknes feedback.
+* $\partial(\text{Niño 3}_{+30\text{d}})/\partial h_0$: positive sensitivity concentrated along the eastern/central equatorial waveguide following the eastward Kelvin wave propagation pathway.
 
-## Sample Results (40-Year Observed-Climatology Coupled Simulation)
-
-The figures below were generated from `Rscript run_zc.R --backend=r --mode=netcdf --years=40` (ERSST v5 climatology + JRA55-do 10 m winds + ZC87 $\bar{h}$/$\partial\bar{T}/\partial z$, $C_D = 1.4 \times 10^{-3}$), saved to `output/zc_sim.nc` and rendered via `ncr`:
-
-* **Niño 3 range (Years 5–40)**: `[-3.28, +2.99] °C` ($\sigma = 1.99\,^\circ\text{C}$)
-* **Niño 3.4 range (Years 5–40)**: `[-3.43, +2.18] °C` ($\sigma = 1.61\,^\circ\text{C}$)
-* **Dominant ENSO period**: `4.06 years`
-* **Recharge oscillator lag (WWV $\to$ Niño 3)**: $r = 0.62$ at `-11 months` (WWV leads)
-
-### ENSO Time Series, Power Spectrum & Recharge Oscillator Lag
-
-![ENSO indices, Warm Water Volume, Niño 3 spectrum, and WWV lag correlation](../output/enso_timeseries.png)
-
-### Equatorial Hovmöller Diagrams (`ncr::nc_hovmoeller`)
-
-![Equatorial Hovmöller diagrams of SST', thermocline depth h', and zonal wind stress tau_x'](../output/enso_hovmoller.png)
-
-### El Niño / La Niña Spatial Composites & Observed Mean State (`ncr`)
-
-![El Niño and La Niña spatial composites with wind vectors and prescribed ERSST v5 / h_bar mean state](../output/enso_composites.png)
+![30-day coupled adjoint sensitivity maps of Niño 3 SST with respect to initial SST T0 and thermocline depth h0 via torch autograd](../output/examples/torch_adjoint_sensitivity.png)
 
 ---
 

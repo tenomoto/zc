@@ -43,8 +43,18 @@ zc_init_atmosphere <- function(params, grid) {
 
   for (idx in seq_len(nhalf)) {
     m <- idx - 1L
-    # Use k = 0 at Nyquist (m == nx/2) so first derivatives remain real/symmetric
-    k <- if (m == nx %/% 2L) 0.0 else (2.0 * pi * m / L_glb)
+    # Zero out the unresolvable 2*dx Nyquist mode (m == nx/2): setting k = 0 here
+    # would drop the k^2/eps damping term and spuriously amplify 2*dx checkerboard
+    # waves by ~80x across the global tropical belt.
+    if (m == nx %/% 2L) {
+      Z_ny <- matrix(0.0 + 0.0i, nrow = ny, ncol = ny)
+      P_op[[idx]] <- Z_ny
+      U_op[[idx]] <- Z_ny
+      V_op[[idx]] <- Z_ny
+      C_op[[idx]] <- Z_ny
+      next
+    }
+    k <- 2.0 * pi * m / L_glb
     ik <- complex(real = 0.0, imaginary = k)
 
     # M_vp: (ny - 1) x ny matrix such that v_half = M_vp %*% p

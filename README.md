@@ -39,29 +39,55 @@ The model is an anomaly model perturbed around a prescribed 12-month tropical Pa
 
 ## Requirements
 
-* **Core analytic mode**: Base R only.
+* **Core analytic mode**: Base R only (zero external packages or forcing files required).
 * **Observed NetCDF forcing, CF-1.8 NetCDF output & visualization**:
   * `RNetCDF` (NetCDF-3/4 I/O and UDUNITS calendar conversion)
-  * `ncr` (NetCDF slicing, map/vector plotting, and Hovmöller diagrams)
+  * `ncr` (NetCDF slicing, map/vector plotting, and top-to-bottom Hovmöller diagrams; install via `remotes::install_github("tenomoto/ncr")`)
+  * `torch` *(optional)*: `torch` for R backend (`torch::install_torch()`) for tensor acceleration and reverse-mode automatic differentiation.
+* **Observed forcing & grid NetCDF files (`ZC_model/`)**:
+  * Observed/analysed climatologies, interannual ERSST v5 anomalies, and grid/mask NetCDF files under `ZC_model/Forcing/` and `ZC_model/INPUT/` are sourced from the [`shokido/ZC_model`](https://github.com/shokido/ZC_model) repository (`git clone https://github.com/shokido/ZC_model`).
+  * **Independent implementation**: Only the NetCDF forcing/grid input datasets are borrowed from `shokido/ZC_model`; the R and `torch` model code in `R/` and `torch/` is implemented independently from the Zebiak & Cane (1987) and Gill (1980) equations and is **not** a translation of `shokido/ZC_model`'s Fortran source code.
 
 ---
 
 ## Quick Start
 
-Run a 40-year coupled simulation and write CF-1.8 NetCDF output + `ncr` diagnostic figures to `output/`:
+Run a 40-year coupled simulation or forced hindcast and write CF-1.8 NetCDF output + `ncr` diagnostic figures to `output/`:
 
 ```bash
 Rscript run_zc.R             # Auto-selects observed NetCDF climatology if available
-Rscript run_zc.R netcdf      # Coupled run with observed ERSSTv5 + JRA55-do climatology
-Rscript run_zc.R analytic    # Coupled run with idealized analytic ZC87 climatology
-Rscript run_zc.R forced_atm  # 2010-2015 ERSSTv5 forced-atmosphere hindcast
+Rscript run_zc.R netcdf      # 40-year coupled run (ERSSTv5 + JRA55-do climatology)
+Rscript run_zc.R analytic    # 40-year coupled run (idealized analytic ZC87 climatology)
+
+# 2010-2015 observed ERSSTv5 forced-atmosphere hindcast (writes ua, va to zc_forced_atm.nc)
+Rscript run_zc.R --mode=forced_atm --start-date=2010-01-01 --years=6 \
+  --sst-obs=ZC_model/Forcing/SST/ERSST_v5_atm_256_anm_2010_2015.nc \
+  --out-dir=output/hindcast_2010_2015
+
+# 2010-2015 forced-ocean hindcast driven by wind anomalies (e.g., from forced_atm or reanalysis)
+Rscript run_zc.R --mode=forced_ocn --start-date=2010-01-01 --years=6 \
+  --u-obs=output/hindcast_2010_2015/zc_forced_atm.nc --u-obs-var=ua \
+  --v-obs=output/hindcast_2010_2015/zc_forced_atm.nc --v-obs-var=va \
+  --out-dir=output/forced_ocn_2010_2015
 ```
 
-Run the component, coupled, NetCDF I/O, and `ncr` visualization verification suite:
+Run the component, coupled, NetCDF I/O, `ncr` visualization, and `torch` verification suite:
 
 ```bash
 Rscript tests/test_zc.R
 ```
+
+### Examples (`examples/`)
+
+Self-contained programmatic, differentiable-modeling, and forecast-verification scripts are provided in `examples/`:
+
+| Script | Description |
+|---|---|
+| `examples/coupled_masked_ncr.R` | Programmatic 30-year coupled run around ERSST v5 + JRA55-do climatology with Pacific coastline masks (`use_land_mask = TRUE`) and `ncr` composite/snapshot plots |
+| `examples/torch_autograd_sensitivity.R` | Differentiable 30-day coupled rollout in `torch` for R computing spatial adjoint sensitivities $\partial(\text{Niño 3})/\partial T_0$ and $\partial(\text{Niño 3})/\partial h_0$ via `backward()`, verified against finite differences |
+| `examples/enso_forecast_verification.R` | 2011–2015 retrospective 12-month coupled ENSO forecasts initialized from `ERSST_v5_atm_256_anm_2010_2015.nc` and verified against ERSST v5 observations (ACC, RMSE vs persistence, and Nov 2015 El Niño spatial map) |
+
+See [doc/zc_model.qmd](doc/zc_model.qmd) (rendered to `doc/zc_model.html`) for full model documentation, CLI reference, and sample figures.
 
 ### Custom Experiments in R
 

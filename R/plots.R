@@ -237,10 +237,15 @@ zc_plot_timeseries <- function(sim_or_file, spinup_drop_yr = 3.0, file = NULL,
 #' @param width PNG width in inches (default 13).
 #' @param height PNG height in inches (default 7.0).
 zc_plot_hovmoller <- function(sim_or_file, year_range = NULL, lat = 0.0,
-                              file = NULL, width = 13.0, height = 7.0) {
+                              file = NULL, width = NULL, height = 7.0) {
   h <- zc_open_for_ncr(sim_or_file)
   on.exit(zc_close_for_ncr(h), add = TRUE)
   nc <- h$nc
+
+  # Determine whether thermocline anomaly h' is present (omitted in forced_atm runs)
+  run_mode <- zc_nc_att_or(nc$env$handle, "NC_GLOBAL", "run_mode", "coupled")
+  has_h <- ("h_anom" %in% names(nc$meta$vars)) && !identical(run_mode, "forced_atm")
+  if (is.null(width)) width <- if (has_h) 13.0 else 9.5
 
   if (!is.null(file)) {
     grDevices::png(file, width = width, height = height, units = "in", res = 150)
@@ -265,15 +270,18 @@ zc_plot_hovmoller <- function(sim_or_file, year_range = NULL, lat = 0.0,
   t_spec <- I(sel)
 
   # Precompute symmetric levels per variable for balanced blue-white-red shading
-  sT <- ncr::nc_slice(nc, var = "ssta",   lat = lat, time = t_spec)
-  sh <- ncr::nc_slice(nc, var = "h_anom", lat = lat, time = t_spec)
-  st <- ncr::nc_slice(nc, var = "taux",   lat = lat, time = t_spec)
-
-  levT <- zc_sym_levels(sT$z, min_lim = 2.5, nlevels = 15L)
-  levh <- zc_sym_levels(sh$z, min_lim = 25.0, nlevels = 15L)
+  sT   <- ncr::nc_slice(nc, var = "ssta", lat = lat, time = t_spec)
+  st   <- ncr::nc_slice(nc, var = "taux", lat = lat, time = t_spec)
+  levT <- zc_sym_levels(sT$z, min_lim = 2.5,  nlevels = 15L)
   levt <- zc_sym_levels(st$z, min_lim = 0.03, nlevels = 15L)
 
-  graphics::par(mfrow = c(1L, 3L), mar = c(4.2, 4.5, 2.8, 5.5))
+  if (has_h) {
+    sh   <- ncr::nc_slice(nc, var = "h_anom", lat = lat, time = t_spec)
+    levh <- zc_sym_levels(sh$z, min_lim = 25.0, nlevels = 15L)
+    graphics::par(mfrow = c(1L, 3L), mar = c(4.2, 4.5, 2.8, 5.5))
+  } else {
+    graphics::par(mfrow = c(1L, 2L), mar = c(4.2, 4.5, 2.8, 5.5))
+  }
 
   ncr::nc_hovmoeller(
     nc, var = "ssta", lat = lat, time = t_spec,
@@ -281,12 +289,14 @@ zc_plot_hovmoller <- function(sim_or_file, year_range = NULL, lat = 0.0,
     levels = levT, col = zc_diverging_palette,
     main = "Equatorial SST' (deg C)", xlab = "Longitude", ylab = "Time"
   )
-  ncr::nc_hovmoeller(
-    nc, var = "h_anom", lat = lat, time = t_spec,
-    time_axis = "y", filled = TRUE, contour = TRUE,
-    levels = levh, col = zc_diverging_palette,
-    main = "Equatorial Thermocline h' (m)", xlab = "Longitude", ylab = ""
-  )
+  if (has_h) {
+    ncr::nc_hovmoeller(
+      nc, var = "h_anom", lat = lat, time = t_spec,
+      time_axis = "y", filled = TRUE, contour = TRUE,
+      levels = levh, col = zc_diverging_palette,
+      main = "Equatorial Thermocline h' (m)", xlab = "Longitude", ylab = ""
+    )
+  }
   ncr::nc_hovmoeller(
     nc, var = "taux", lat = lat, time = t_spec,
     time_axis = "y", filled = TRUE, contour = TRUE,
@@ -328,15 +338,16 @@ zc_plot_composites <- function(sim_or_file, spinup_drop_yr = 3.0,
     on.exit(graphics::par(op), add = TRUE)
   }
 
+  run_mode <- zc_nc_att_or(nc$env$handle, "NC_GLOBAL", "run_mode", "coupled")
+  has_h <- ("h_en" %in% names(nc$meta$vars)) && !identical(run_mode, "forced_atm")
+
   # Read composite slices for shared symmetric contour scales
   s_en <- ncr::nc_slice(nc, var = "ssta_en", uv = c("ua_en", "va_en"), lat = lat_range)
   s_ln <- ncr::nc_slice(nc, var = "ssta_ln", uv = c("ua_ln", "va_ln"), lat = lat_range)
-  s_he <- ncr::nc_slice(nc, var = "h_en", lat = lat_range)
   s_tm <- ncr::nc_slice(nc, var = "sst_mean", lat = lat_range)
   s_hb <- ncr::nc_slice(nc, var = "h_bar", lat = lat_range)
 
   levT <- zc_sym_levels(c(s_en$z, s_ln$z), min_lim = 2.0, nlevels = 13L)
-  levh <- zc_sym_levels(s_he$z, min_lim = 20.0, nlevels = 13L)
   levM <- seq(20.0, 30.0, by = 1.0)
   levH <- seq(50.0, 190.0, by = 20.0)
 
@@ -345,36 +356,123 @@ zc_plot_composites <- function(sim_or_file, spinup_drop_yr = 3.0,
   t_en <- if (is.finite(n_en)) sprintf("El Nino Composite SST' & Winds (n=%d mo)", n_en) else "El Nino Composite SST' & Winds"
   t_ln <- if (is.finite(n_ln)) sprintf("La Nina Composite SST' & Winds (n=%d mo)", n_ln) else "La Nina Composite SST' & Winds"
 
-  graphics::par(mfrow = c(2L, 2L), mar = c(4.0, 4.2, 2.8, 5.5))
+  if (has_h) {
+    s_he <- ncr::nc_slice(nc, var = "h_en", lat = lat_range)
+    levh <- zc_sym_levels(s_he$z, min_lim = 20.0, nlevels = 13L)
 
-  # Panel 1: El Nino SST' + wind vectors
+    graphics::par(mfrow = c(2L, 2L), mar = c(4.0, 4.2, 2.8, 5.5))
+
+    # Panel 1: El Nino SST' + wind vectors
+    plot(s_en, filled = TRUE, contour = TRUE, map = map,
+         levels = levT, col = zc_diverging_palette,
+         skip = 3L, length = 0.045, main = t_en,
+         xlab = "Longitude", ylab = "Latitude")
+    graphics::abline(h = 0, lty = 3, col = "gray40")
+
+    # Panel 2: El Nino thermocline depth anomaly h'
+    plot(s_he, filled = TRUE, contour = TRUE, map = map,
+         levels = levh, col = zc_diverging_palette,
+         main = "El Nino Composite Thermocline h' (m)",
+         xlab = "Longitude", ylab = "Latitude")
+    graphics::abline(h = 0, lty = 3, col = "gray40")
+
+    # Panel 3: La Nina SST' + wind vectors
+    plot(s_ln, filled = TRUE, contour = TRUE, map = map,
+         levels = levT, col = zc_diverging_palette,
+         skip = 3L, length = 0.045, main = t_ln,
+         xlab = "Longitude", ylab = "Latitude")
+    graphics::abline(h = 0, lty = 3, col = "gray40")
+
+    # Panel 4: Mean state SST (shaded) + h_bar (contours)
+    plot(s_tm, filled = TRUE, contour = FALSE, map = map,
+         levels = levM, col = zc_warm_palette,
+         main = "Prescribed Mean State: SST (C) & h_bar (m)",
+         xlab = "Longitude", ylab = "Latitude")
+    plot(s_hb, filled = FALSE, contour = TRUE, add = TRUE,
+         levels = levH, col = "black", lwd = 1.1)
+    graphics::abline(h = 0, lty = 3, col = "gray35")
+  } else {
+    # Standalone forced_atm mode: omit unstepped h' panel
+    graphics::par(mfrow = c(2L, 1L), mar = c(4.2, 4.4, 2.8, 5.6))
+
+    plot(s_en, filled = TRUE, contour = TRUE, map = map,
+         levels = levT, col = zc_diverging_palette,
+         skip = 3L, length = 0.045, main = t_en,
+         xlab = "Longitude", ylab = "Latitude")
+    graphics::abline(h = 0, lty = 3, col = "gray40")
+
+    plot(s_ln, filled = TRUE, contour = TRUE, map = map,
+         levels = levT, col = zc_diverging_palette,
+         skip = 3L, length = 0.045, main = t_ln,
+         xlab = "Longitude", ylab = "Latitude")
+    graphics::abline(h = 0, lty = 3, col = "gray40")
+  }
+}
+
+#' Plot global tropical atmospheric responses for El Nino and La Nina composites using ncr
+#'
+#' Visualizes the global Gill (1980) + Zebiak (1986) first-baroclinic-mode
+#' atmospheric response across the full tropical belt (0-360 E, 40 S-40 N):
+#' surface geopotential anomaly p_a' (m^2/s^2, shaded + contours) overlaid with
+#' global surface wind vectors (u_a', v_a') and coastlines.
+#'
+#' @param sim_or_file NetCDF file path or simulation output list from zc_run(save_2d = TRUE).
+#' @param spinup_drop_yr Initial years excluded when building composites (if in-memory sim).
+#' @param lat_range Latitude display bounds (default c(-36, 36)).
+#' @param map Logical; overlay global coastlines via ncr (default TRUE).
+#' @param file Optional PNG file path.
+#' @param width PNG width in inches (default 12.5).
+#' @param height PNG height in inches (default 7.8).
+zc_plot_global_atm_composites <- function(sim_or_file, spinup_drop_yr = 3.0,
+                                          lat_range = c(-36.0, 36.0), map = TRUE,
+                                          file = NULL, width = 12.5, height = 7.8) {
+  h <- zc_open_for_ncr(sim_or_file, spinup_drop_yr = spinup_drop_yr)
+  on.exit(zc_close_for_ncr(h), add = TRUE)
+  nc <- h$nc
+
+  if (!("pa_atm_en" %in% names(nc$meta$vars)) || !("ua_atm_en" %in% names(nc$meta$vars))) {
+    stop("Global atmospheric composite variables ('pa_atm_en', 'ua_atm_en', ...) not found in NetCDF file.",
+         call. = FALSE)
+  }
+
+  if (!is.null(file)) {
+    grDevices::png(file, width = width, height = height, units = "in", res = 150)
+    on.exit(grDevices::dev.off(), add = TRUE)
+  } else {
+    op <- graphics::par(no.readonly = TRUE)
+    on.exit(graphics::par(op), add = TRUE)
+  }
+
+  s_en <- ncr::nc_slice(nc, var = "pa_atm_en", uv = c("ua_atm_en", "va_atm_en"), lat = lat_range)
+  s_ln <- ncr::nc_slice(nc, var = "pa_atm_ln", uv = c("ua_atm_ln", "va_atm_ln"), lat = lat_range)
+
+  levP <- zc_sym_levels(c(s_en$z, s_ln$z), min_lim = 50.0, nlevels = 15L)
+
+  n_en <- zc_nc_att_or(nc$env$handle, "NC_GLOBAL", "n_elnino_samples", NA_integer_)
+  n_ln <- zc_nc_att_or(nc$env$handle, "NC_GLOBAL", "n_lanina_samples", NA_integer_)
+  t_en <- if (is.finite(n_en)) {
+    sprintf("El Nino Global Atmospheric Response: Geopotential p_a' (m^2/s^2) & Winds (n=%d mo)", n_en)
+  } else {
+    "El Nino Global Atmospheric Response: Geopotential p_a' (m^2/s^2) & Winds"
+  }
+  t_ln <- if (is.finite(n_ln)) {
+    sprintf("La Nina Global Atmospheric Response: Geopotential p_a' (m^2/s^2) & Winds (n=%d mo)", n_ln)
+  } else {
+    "La Nina Global Atmospheric Response: Geopotential p_a' (m^2/s^2) & Winds"
+  }
+
+  graphics::par(mfrow = c(2L, 1L), mar = c(4.3, 4.4, 2.8, 5.8))
+
   plot(s_en, filled = TRUE, contour = TRUE, map = map,
-       levels = levT, col = zc_diverging_palette,
-       skip = 3L, length = 0.045, main = t_en,
+       levels = levP, col = zc_diverging_palette,
+       skip = 2L, length = 0.045, main = t_en,
        xlab = "Longitude", ylab = "Latitude")
-  graphics::abline(h = 0, lty = 3, col = "gray40")
+  graphics::abline(h = 0, lty = 3, col = "gray35")
 
-  # Panel 2: El Nino thermocline depth anomaly h'
-  plot(s_he, filled = TRUE, contour = TRUE, map = map,
-       levels = levh, col = zc_diverging_palette,
-       main = "El Nino Composite Thermocline h' (m)",
-       xlab = "Longitude", ylab = "Latitude")
-  graphics::abline(h = 0, lty = 3, col = "gray40")
-
-  # Panel 3: La Nina SST' + wind vectors
   plot(s_ln, filled = TRUE, contour = TRUE, map = map,
-       levels = levT, col = zc_diverging_palette,
-       skip = 3L, length = 0.045, main = t_ln,
+       levels = levP, col = zc_diverging_palette,
+       skip = 2L, length = 0.045, main = t_ln,
        xlab = "Longitude", ylab = "Latitude")
-  graphics::abline(h = 0, lty = 3, col = "gray40")
-
-  # Panel 4: Mean state SST (shaded) + h_bar (contours)
-  plot(s_tm, filled = TRUE, contour = FALSE, map = map,
-       levels = levM, col = zc_warm_palette,
-       main = "Prescribed Mean State: SST (C) & h_bar (m)",
-       xlab = "Longitude", ylab = "Latitude")
-  plot(s_hb, filled = FALSE, contour = TRUE, add = TRUE,
-       levels = levH, col = "black", lwd = 1.1)
   graphics::abline(h = 0, lty = 3, col = "gray35")
 }
 

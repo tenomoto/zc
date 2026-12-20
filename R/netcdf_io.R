@@ -347,7 +347,7 @@ zc_compute_composites <- function(sim, spinup_drop_yr = 3.0) {
     apply(arr[, , idx, drop = FALSE], c(1L, 2L), mean, na.rm = TRUE)
   }
 
-  list(
+  out <- list(
     en_idx = en_idx,
     ln_idx = ln_idx,
     ssta_en = comp_mean(sim$T_hist,  en_idx),
@@ -359,6 +359,22 @@ zc_compute_composites <- function(sim, spinup_drop_yr = 3.0) {
     ua_ln   = comp_mean(sim$ua_hist, ln_idx),
     va_ln   = comp_mean(sim$va_hist, ln_idx)
   )
+
+  if (!is.null(sim$ua_atm_hist) && !is.null(sim$va_atm_hist)) {
+    out$ua_atm_en <- comp_mean(sim$ua_atm_hist, en_idx)
+    out$va_atm_en <- comp_mean(sim$va_atm_hist, en_idx)
+    out$ua_atm_ln <- comp_mean(sim$ua_atm_hist, ln_idx)
+    out$va_atm_ln <- comp_mean(sim$va_atm_hist, ln_idx)
+  }
+  if (!is.null(sim$pa_atm_hist)) {
+    out$pa_atm_en <- comp_mean(sim$pa_atm_hist, en_idx)
+    out$pa_atm_ln <- comp_mean(sim$pa_atm_hist, ln_idx)
+  }
+  if (!is.null(sim$conv_atm_hist)) {
+    out$conv_atm_en <- comp_mean(sim$conv_atm_hist, en_idx)
+    out$conv_atm_ln <- comp_mean(sim$conv_atm_hist, ln_idx)
+  }
+  out
 }
 
 #' Write Zebiak-Cane simulation outputs to a CF-1.8 compliant NetCDF file
@@ -467,6 +483,7 @@ zc_write_nc_output <- function(sim, file, format = "netcdf4", spinup_drop_yr = 3
   }
 
   # --- 1D ENSO indices ---
+  is_forced_atm <- identical(sim$run_mode, "forced_atm")
   idx_meta <- list(
     nino3   = c("degC",  "Nino 3 SST Anomaly (5S-5N, 150W-90W)"),
     nino34  = c("degC",  "Nino 3.4 SST Anomaly (5S-5N, 170W-120W)"),
@@ -478,6 +495,7 @@ zc_write_nc_output <- function(sim, file, format = "netcdf4", spinup_drop_yr = 3
     taux_cp = c("N m-2", "Central Pacific Zonal Wind Stress Anomaly (5S-5N, 160E-140W)")
   )
   for (nm in names(idx_meta)) {
+    if (is_forced_atm && nm %in% c("wwv", "h_west", "h_east")) next
     if (nm %in% names(sim$indices)) {
       put_var(nm, "time", as.numeric(sim$indices[[nm]]),
               units = idx_meta[[nm]][1L], long_name = idx_meta[[nm]][2L])
@@ -502,7 +520,7 @@ zc_write_nc_output <- function(sim, file, format = "netcdf4", spinup_drop_yr = 3
             units = "degC", long_name = "Sea Surface Temperature Anomaly",
             standard_name = "sea_surface_temperature_anomaly")
   }
-  if (!is.null(sim$h_hist)) {
+  if (!is_forced_atm && !is.null(sim$h_hist)) {
     put_var("h_anom", c("lon", "lat", "time"), apply_mask_3d(sim$h_hist),
             units = "m", long_name = "Thermocline Depth Anomaly")
   }
@@ -531,8 +549,10 @@ zc_write_nc_output <- function(sim, file, format = "netcdf4", spinup_drop_yr = 3
     put_var("ssta_en", c("lon", "lat"), apply_mask_2d(comp$ssta_en),
             units = "degC",
             long_name = sprintf("El Nino Composite SST Anomaly (n=%d)", length(comp$en_idx)))
-    put_var("h_en", c("lon", "lat"), apply_mask_2d(comp$h_en),
-            units = "m", long_name = "El Nino Composite Thermocline Depth Anomaly")
+    if (!is_forced_atm) {
+      put_var("h_en", c("lon", "lat"), apply_mask_2d(comp$h_en),
+              units = "m", long_name = "El Nino Composite Thermocline Depth Anomaly")
+    }
     put_var("ua_en", c("lon", "lat"), comp$ua_en,
             units = "m s-1", long_name = "El Nino Composite Zonal Wind Anomaly")
     put_var("va_en", c("lon", "lat"), comp$va_en,
@@ -540,12 +560,62 @@ zc_write_nc_output <- function(sim, file, format = "netcdf4", spinup_drop_yr = 3
     put_var("ssta_ln", c("lon", "lat"), apply_mask_2d(comp$ssta_ln),
             units = "degC",
             long_name = sprintf("La Nina Composite SST Anomaly (n=%d)", length(comp$ln_idx)))
-    put_var("h_ln", c("lon", "lat"), apply_mask_2d(comp$h_ln),
-            units = "m", long_name = "La Nina Composite Thermocline Depth Anomaly")
+    if (!is_forced_atm) {
+      put_var("h_ln", c("lon", "lat"), apply_mask_2d(comp$h_ln),
+              units = "m", long_name = "La Nina Composite Thermocline Depth Anomaly")
+    }
     put_var("ua_ln", c("lon", "lat"), comp$ua_ln,
             units = "m s-1", long_name = "La Nina Composite Zonal Wind Anomaly")
     put_var("va_ln", c("lon", "lat"), comp$va_ln,
             units = "m s-1", long_name = "La Nina Composite Meridional Wind Anomaly")
+
+    # Global tropical atmosphere composites on (lon_a, lat_a)
+    if (!is.null(comp$ua_atm_en) && !is.null(comp$va_atm_en)) {
+      lon_a <- as.numeric(grid$lon_a)
+      lat_a <- as.numeric(grid$lat_a)
+      RNetCDF::dim.def.nc(nc, "lon_a", length(lon_a))
+      RNetCDF::dim.def.nc(nc, "lat_a", length(lat_a))
+
+      RNetCDF::var.def.nc(nc, "lon_a", "NC_DOUBLE", "lon_a")
+      RNetCDF::att.put.nc(nc, "lon_a", "standard_name", "NC_CHAR", "longitude")
+      RNetCDF::att.put.nc(nc, "lon_a", "long_name",     "NC_CHAR", "Global Atmosphere Longitude")
+      RNetCDF::att.put.nc(nc, "lon_a", "units",         "NC_CHAR", "degrees_east")
+      RNetCDF::att.put.nc(nc, "lon_a", "axis",          "NC_CHAR", "X")
+      RNetCDF::var.put.nc(nc, "lon_a", lon_a)
+
+      RNetCDF::var.def.nc(nc, "lat_a", "NC_DOUBLE", "lat_a")
+      RNetCDF::att.put.nc(nc, "lat_a", "standard_name", "NC_CHAR", "latitude")
+      RNetCDF::att.put.nc(nc, "lat_a", "long_name",     "NC_CHAR", "Global Atmosphere Latitude")
+      RNetCDF::att.put.nc(nc, "lat_a", "units",         "NC_CHAR", "degrees_north")
+      RNetCDF::att.put.nc(nc, "lat_a", "axis",          "NC_CHAR", "Y")
+      RNetCDF::var.put.nc(nc, "lat_a", lat_a)
+
+      put_var("ua_atm_en", c("lon_a", "lat_a"), comp$ua_atm_en,
+              units = "m s-1", long_name = "El Nino Global Composite Zonal Wind Anomaly")
+      put_var("va_atm_en", c("lon_a", "lat_a"), comp$va_atm_en,
+              units = "m s-1", long_name = "El Nino Global Composite Meridional Wind Anomaly")
+      put_var("ua_atm_ln", c("lon_a", "lat_a"), comp$ua_atm_ln,
+              units = "m s-1", long_name = "La Nina Global Composite Zonal Wind Anomaly")
+      put_var("va_atm_ln", c("lon_a", "lat_a"), comp$va_atm_ln,
+              units = "m s-1", long_name = "La Nina Global Composite Meridional Wind Anomaly")
+
+      if (!is.null(comp$pa_atm_en)) {
+        put_var("pa_atm_en", c("lon_a", "lat_a"), comp$pa_atm_en,
+                units = "m2 s-2",
+                long_name = "El Nino Global Composite Surface Geopotential Anomaly")
+        put_var("pa_atm_ln", c("lon_a", "lat_a"), comp$pa_atm_ln,
+                units = "m2 s-2",
+                long_name = "La Nina Global Composite Surface Geopotential Anomaly")
+      }
+      if (!is.null(comp$conv_atm_en)) {
+        put_var("conv_atm_en", c("lon_a", "lat_a"), comp$conv_atm_en,
+                units = "s-1",
+                long_name = "El Nino Global Composite Surface Convergence Anomaly")
+        put_var("conv_atm_ln", c("lon_a", "lat_a"), comp$conv_atm_ln,
+                units = "s-1",
+                long_name = "La Nina Global Composite Surface Convergence Anomaly")
+      }
+    }
   }
 
   # --- Global CF attributes ---

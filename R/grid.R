@@ -57,6 +57,31 @@ zc_interp_matrix_1d <- function(x_src, x_dst, periodic = FALSE,
   W
 }
 
+#' Build conservative 1D cell-overlap remapping matrix W (y_dst = W %*% y_src)
+#'
+#' Maps from a finer uniform grid (x_src) to a coarser uniform grid (x_dst) by
+#' integrating the exact overlap fraction of each source cell with each target
+#' cell. Preserves integral heating conservation, prevents aliasing of fine SST
+#' structure onto coarse atmospheric grids, and gives smooth adjoint gradients
+#' without skipped columns.
+zc_conservative_matrix_1d <- function(x_src, x_dst) {
+  ns <- length(x_src)
+  nd <- length(x_dst)
+  dx_s <- if (ns > 1L) stats::median(diff(x_src)) else 1.0
+  dx_d <- if (nd > 1L) stats::median(diff(x_dst)) else 1.0
+  s_lo <- x_src - 0.5 * dx_s
+  s_hi <- x_src + 0.5 * dx_s
+  d_lo <- x_dst - 0.5 * dx_d
+  d_hi <- x_dst + 0.5 * dx_d
+
+  W <- matrix(0.0, nrow = nd, ncol = ns)
+  for (j in seq_len(nd)) {
+    ov <- pmax(0.0, pmin(d_hi[j], s_hi) - pmax(d_lo[j], s_lo))
+    W[j, ] <- ov / dx_d
+  }
+  W
+}
+
 #' Mask-aware 2D bilinear remapping from a rectilinear source grid to a target grid
 #'
 #' Handles both 2D (ny_src x nx_src) matrices and 3D (ny_src x nx_src x nt) arrays.
@@ -205,7 +230,13 @@ zc_grid <- function(params) {
   }
 
   # --- Interpolation matrices between ocean/SST and atmosphere ---
-  W_x_s2a <- zc_interp_matrix_1d(lon_s, lon_a, periodic = FALSE, zero_outside = TRUE)
+  # Conservative box-overlap remapping from fine SST (2 deg) to coarse atm (5.625 deg)
+  # prevents skipping intermediate SST columns (forward aliasing & adjoint striping).
+  W_x_s2a <- if (dx_a > params$dx_o) {
+    zc_conservative_matrix_1d(lon_s, lon_a)
+  } else {
+    zc_interp_matrix_1d(lon_s, lon_a, periodic = FALSE, zero_outside = TRUE)
+  }
   W_x_a2o <- zc_interp_matrix_1d(lon_a, lon_o, periodic = TRUE, period = 360.0)
   W_y_a2o <- zc_interp_matrix_1d(lat_a, lat_o, periodic = FALSE, zero_outside = FALSE)
 

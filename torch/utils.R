@@ -70,11 +70,22 @@ zc_torch_dtype <- function(dtype = "auto", device = torch::torch_device("cpu")) 
 }
 
 #' Convert an R numeric vector/matrix/array to a torch_tensor on (device, dtype)
+#'
+#' Clones the tensor buffer so libtorch owns its memory independently of R's
+#' garbage collector (prevents zero-copy aliasing corruption on CPU float64).
 zc_to_tensor <- function(x, device, dtype, requires_grad = FALSE) {
   if (inherits(x, "torch_tensor")) {
-    return(x$to(device = device, dtype = dtype))
+    out <- x$to(device = device, dtype = dtype)
+    if (isTRUE(requires_grad) && !isTRUE(out$requires_grad)) {
+      out <- out$detach()$clone()$requires_grad_(TRUE)
+    }
+    return(out)
   }
-  torch::torch_tensor(x, dtype = dtype, device = device, requires_grad = requires_grad)
+  out <- torch::torch_tensor(x, dtype = dtype, device = device)$clone()
+  if (isTRUE(requires_grad)) {
+    out <- out$detach()$requires_grad_(TRUE)
+  }
+  out
 }
 
 #' Convert a torch_tensor back to a base R numeric array/matrix/vector on CPU
@@ -107,9 +118,9 @@ zc_torch_grid <- function(grid, device, dtype) {
     dx_s_m = grid$dx_s_m, dy_s_m = grid$dy_s_m,
     dx_a_m = grid$dx_a_m, dy_a_m = grid$dy_a_m,
     idx_y_s_in_o_t = torch::torch_tensor(as.integer(grid$idx_y_s_in_o),
-                                         dtype = torch::torch_long(), device = device),
+                                         dtype = torch::torch_long(), device = device)$clone(),
     idx_y_s_in_a_t = torch::torch_tensor(as.integer(grid$idx_y_s_in_a),
-                                         dtype = torch::torch_long(), device = device),
+                                         dtype = torch::torch_long(), device = device)$clone(),
     W_x_s2a_T = zc_to_tensor(t(grid$W_x_s2a), device, dtype),
     W_y_s2a   = zc_to_tensor(W_y_s2a_r, device, dtype),
     W_y_o2s   = zc_to_tensor(W_y_o2s_r, device, dtype),

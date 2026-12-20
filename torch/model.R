@@ -222,12 +222,16 @@ zc_torch_run <- function(model,
   hov_h     <- matrix(0.0, nrow = n_save, ncol = grid$nx_s)
   hov_taux  <- matrix(0.0, nrow = n_save, ncol = grid$nx_s)
 
-  T_hist    <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
-  h_hist    <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
-  ua_hist   <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
-  va_hist   <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
-  taux_hist <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
-  tauy_hist <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  T_hist        <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  h_hist        <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  ua_hist       <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  va_hist       <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  taux_hist     <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  tauy_hist     <- if (save_2d) array(0.0, dim = c(grid$ny_s, grid$nx_s, n_save)) else NULL
+  ua_atm_hist   <- if (save_2d) array(0.0, dim = c(grid$ny_a, grid$nx_a, n_save)) else NULL
+  va_atm_hist   <- if (save_2d) array(0.0, dim = c(grid$ny_a, grid$nx_a, n_save)) else NULL
+  pa_atm_hist   <- if (save_2d && mode != "forced_ocn") array(0.0, dim = c(grid$ny_a, grid$nx_a, n_save)) else NULL
+  conv_atm_hist <- if (save_2d && mode != "forced_ocn") array(0.0, dim = c(grid$ny_a, grid$nx_a, n_save)) else NULL
 
   eq_rows_s <- which(abs(grid$lat_s) <= 2.0)
 
@@ -343,6 +347,14 @@ zc_torch_run <- function(model,
           va_s <- zc_to_r(torch::torch_matmul(atm$v_a$index_select(1L, tgrid$idx_y_s_in_a_t), tgrid$W_x_a2o_T))
           ua_hist[, , save_idx] <<- ua_s
           va_hist[, , save_idx] <<- va_s
+          ua_atm_hist[, , save_idx] <<- zc_to_r(atm$u_a)
+          va_atm_hist[, , save_idx] <<- zc_to_r(atm$v_a)
+          if (!is.null(pa_atm_hist) && !is.null(atm$p_a)) {
+            pa_atm_hist[, , save_idx] <<- zc_to_r(atm$p_a)
+          }
+          if (!is.null(conv_atm_hist) && !is.null(atm$conv)) {
+            conv_atm_hist[, , save_idx] <<- zc_to_r(atm$conv)
+          }
         }
 
         if (verbose && (save_idx %% 120L == 0L || save_idx == n_save)) {
@@ -401,12 +413,16 @@ zc_torch_run <- function(model,
     hov_T       = hov_T,
     hov_h       = hov_h,
     hov_taux    = hov_taux,
-    T_hist      = T_hist,
-    h_hist      = h_hist,
-    ua_hist     = ua_hist,
-    va_hist     = va_hist,
-    taux_hist   = taux_hist,
-    tauy_hist   = tauy_hist,
+    T_hist        = T_hist,
+    h_hist        = h_hist,
+    ua_hist       = ua_hist,
+    va_hist       = va_hist,
+    taux_hist     = taux_hist,
+    tauy_hist     = tauy_hist,
+    ua_atm_hist   = ua_atm_hist,
+    va_atm_hist   = va_atm_hist,
+    pa_atm_hist   = pa_atm_hist,
+    conv_atm_hist = conv_atm_hist,
     final_state = final_state_r,
     model       = model,
     nc_file     = NULL
