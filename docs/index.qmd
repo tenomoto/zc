@@ -188,9 +188,9 @@ Run `Rscript run_zc.R --help` to display all supported options.
 
 | Category | Flag | Default | Description |
 |---|---|---|---|
-| **Backend** | `--backend=r\|torch` | `r` | Choose base R or `torch` for R backend |
-| | `--device=auto\|cpu\|mps\|cuda` | `auto` | Torch execution device (`auto` uses CUDA if available, else MPS for `float32`, else CPU) |
-| | `--dtype=auto\|float64\|float32` | `auto` | Torch floating-point precision (`float64` on CPU/CUDA; `float32` on MPS) |
+| **Backend** | `--backend=r|torch` | `r` | Choose base R or `torch` for R backend |
+| | `--device=auto|cpu|mps|cuda` | `auto` | Torch execution device (`auto` uses CUDA if available, else MPS for `float32`, else CPU) |
+| | `--dtype=auto|float64|float32` | `auto` | Torch floating-point precision (`float64` on CPU/CUDA; `float32` on MPS) |
 | **Run Mode** | `--mode=MODE` | `auto` | `auto`, `netcdf`, `analytic`, `coupled`, `forced_atm`, `forced_ocn` |
 | | `--clim-source=SRC` | `auto` | Background climatology source: `auto`, `netcdf`, or `analytic` |
 | | `--years=N` | `40` (`6` forced_atm) | Simulation length in years |
@@ -198,7 +198,7 @@ Run `Rscript run_zc.R --help` to display all supported options.
 | | `--start-date=YYYY-MM-DD` | `1970-01-01` | Start date (`2010-01-01` default for `forced_atm`) |
 | | `--calendar=CAL` | auto | `standard` (365 d) or `360_day` (360 d) |
 | | `--dt-days=D`, `--save-days=D`, `--seed=INT` | `5`, `30`, `42` | Time step, output interval, and RNG seed |
-| **Initial State** | `--init-pert=wwb\|sst\|none` | `wwb` (`none` forced) | Initial perturbation type |
+| **Initial State** | `--init-pert=wwb|sst|none` | `wwb` (`none` forced) | Initial perturbation type |
 | | `--pert-amp=VAL`, `--pert-months=N` | `0.03`, `4` | Initial perturbation amplitude and duration |
 | | `--restart-in=PATH` | — | Load initial `(h_o, u_c, v_c, T_anom)` from NetCDF restart file |
 | | `--restart-out=PATH` | — | Save final ocean/SST state to NetCDF restart file |
